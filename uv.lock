@@ -17,7 +17,7 @@ tools = [
 [[package]]
 name = "data"
 version = "0.0.0"
-source = { virtual = "apps/data" }
+source = { editable = "apps/data" }
 
 [[package]]
 name = "ruff"
