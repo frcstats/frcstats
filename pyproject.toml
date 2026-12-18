@@ -1,2 +1,8 @@
 [tool.uv.workspace]
 members = ["apps/data"]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.17.8",
+    "ty>=1.5.0",
+]
