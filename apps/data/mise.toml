@@ -1,3 +1,6 @@
+[env]
+_.file = { path = ".env", redact = true }
+
 # Combined
 [tasks.check]
 description = "Lint, check formatting, and type check (no writes)"
