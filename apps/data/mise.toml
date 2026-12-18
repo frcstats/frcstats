@@ -10,22 +10,22 @@ run = [{ task = ":lint:fix" }, { task = ":format" }]
 # Linting
 [tasks.lint]
 description = "Lint"
-run = "uv run ruff check"
+run = "uv run --group tools ruff check"
 
 [tasks."lint:fix"]
 description = "Lint and apply safe fixes"
-run = "uv run ruff check --fix"
+run = "uv run --group tools ruff check --fix"
 
 # Formatting
 [tasks.format]
 description = "Format files"
-run = "uv run ruff format"
+run = "uv run --group tools ruff format"
 
 [tasks."format:check"]
 description = "Check formatting (no writes)"
-run = "uv run ruff format --check"
+run = "uv run --group tools ruff format --check"
 
 # Type checking
 [tasks.typecheck]
 description = "Type check"
-run = "uv run ty check"
+run = "uv run --group tools ty check"

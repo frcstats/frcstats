@@ -1,11 +1,12 @@
 [tool.uv]
 required-version = ">=0.14"
+default-groups = ["tools"]
 
 [tool.uv.workspace]
 members = ["apps/data"]
 
 [dependency-groups]
-dev = [
+tools = [
     "ruff>=0.17.8",
     "ty>=1.5.0",
 ]
