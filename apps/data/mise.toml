@@ -1,10 +1,38 @@
+[tools]
+duckdb = "2.0.1"
+
 [env]
 _.file = { path = ".env", redact = true }
+DAGSTER_HOME = "{{config_root}}/.dagster"
+DAGSTER_DISABLE_TELEMETRY = "1"
+LAKE_CATALOG = "sqlite:{{config_root}}/.data/catalog.sqlite"
+LAKE_DATA_PATH = "{{config_root}}/.data/lake/"
+
+# Dagster
+[tasks.dev]
+description = "Run Dagster locally (UI at http://localhost:3000)"
+depends = [":lake:setup"]
+run = "uv run --group dev dg dev"
+
+# Lake
+[tasks."lake:setup"]
+description = "Create missing lake tables and views"
+run = "uv run python -m data.pipeline.setup"
+
+[tasks.lake]
+description = "Query the lake in the DuckDB CLI (read-only)"
+raw = true
+run = '''duckdb -cmd "ATTACH 'ducklake:$LAKE_CATALOG' AS lake (DATA_PATH '$LAKE_DATA_PATH', READ_ONLY); USE lake;"'''
+
+[tasks."lake:ui"]
+description = "Query the lake in the DuckDB browser UI (read-only)"
+raw = true
+run = '''duckdb -ui -cmd "ATTACH 'ducklake:$LAKE_CATALOG' AS lake (DATA_PATH '$LAKE_DATA_PATH', READ_ONLY); USE lake;"'''
 
 # Combined
 [tasks.check]
-description = "Lint, check formatting, and type check (no writes)"
-depends = [":lint", ":format:check", ":typecheck"]
+description = "Lint, check formatting, type check, and check Dagster definitions (no writes)"
+depends = [":lint", ":format:check", ":typecheck", ":defs:check"]
 
 [tasks.fix]
 description = "Apply lint fixes, then format"
@@ -32,3 +60,8 @@ run = "uv run --group tools ruff format --check"
 [tasks.typecheck]
 description = "Type check"
 run = "uv run --group tools ty check"
+
+# Dagster definitions
+[tasks."defs:check"]
+description = "Check that the Dagster definitions load"
+run = "uv run --group dev dg check defs"

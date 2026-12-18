@@ -1,0 +1,8 @@
+python_logs:
+  managed_python_loggers: [data]
+  python_log_level: INFO
+
+concurrency:
+  pools:
+    granularity: op
+    default_limit: 2
