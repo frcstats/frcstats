@@ -13,3 +13,8 @@ wheels/
 .env
 .env.*
 !.env.example
+
+# Local pipeline state (Dagster's instance config is the one tracked file)
+.data/
+**/.dagster/*
+!**/.dagster/dagster.yaml

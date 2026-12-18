@@ -3,7 +3,12 @@ name = "data"
 version = "0.0.0"
 requires-python = ">=3.14"
 dependencies = [
+    "dagster>=1.13.34",
+    "dataframely>=3.1.4",
+    "duckdb>=2.0.1",
     "httpx>=0.29.0",
+    "polars>=2.2.0",
+    "pyarrow>=26.0.1",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
 ]
@@ -11,3 +16,20 @@ dependencies = [
 [build-system]
 requires = ["uv_build>=0.14.0,<0.15"]
 build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "dagster-dg-cli>=1.13.34",
+    "dagster-webserver>=1.13.34",
+]
+
+[tool.dg]
+directory_type = "project"
+
+[tool.dg.project]
+root_module = "data"
+code_location_target_module = "data.orchestration.definitions"
+defs_module = "data.orchestration.defs"
+
+[tool.dg.cli.telemetry]
+enabled = false
