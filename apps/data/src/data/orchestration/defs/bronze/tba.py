@@ -1,3 +1,5 @@
+import json
+
 import dagster as dg
 
 from data.pipeline.bronze import tba as bronze
@@ -101,3 +103,30 @@ def tba_event(
 tba_season = dg.define_asset_job(
     "tba_season", selection=[tba_events, tba_event], partitions_def=seasons
 )
+
+
+@dg.sensor(
+    minimum_interval_seconds=60 * 60 * 24,
+    default_status=dg.DefaultSensorStatus.RUNNING,
+)
+def tba_seasons(
+    context: dg.SensorEvaluationContext, tba: TBAResource
+) -> dg.SensorResult | dg.SkipReason:
+    """Add a `seasons` partition for each season through TBA's `/status` max_season."""
+    with tba.client() as client:
+        res = client.get(Endpoint.STATUS.path())
+    if res.body is None:
+        return dg.SkipReason(f"/status returned {res.status}")
+    max_season = int(json.loads(res.body)["max_season"])
+
+    existing = set(
+        seasons.get_partition_keys(dynamic_partitions_store=context.instance)
+    )
+    new = [
+        key
+        for key in map(str, range(bronze.FIRST_SEASON, max_season + 1))
+        if key not in existing
+    ]
+    if not new:
+        return dg.SkipReason(f"seasons through {max_season} already exist")
+    return dg.SensorResult(dynamic_partitions_requests=[seasons.build_add_request(new)])
