@@ -1,0 +1,18 @@
+{
+  "languages": {
+    "Python": {
+      "language_servers": ["ty", "ruff"],
+      "format_on_save": "on",
+      "formatter": { "language_server": { "name": "ruff" } },
+      "code_actions_on_format": { "source.organizeImports.ruff": true }
+    }
+  },
+  "lsp": {
+    "ruff": {
+      "binary": { "path": "uv", "arguments": ["run", "--frozen", "ruff", "server"] }
+    },
+    "ty": {
+      "binary": { "path": "uv", "arguments": ["run", "--frozen", "ty", "server"] }
+    }
+  }
+}
