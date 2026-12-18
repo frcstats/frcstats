@@ -1,3 +1,6 @@
+[tool.uv]
+required-version = ">=0.14"
+
 [tool.uv.workspace]
 members = ["apps/data"]
 

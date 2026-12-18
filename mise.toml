@@ -1,0 +1,40 @@
+monorepo_root = true
+
+[monorepo]
+config_roots = ["apps/*", "packages/*"]
+lockfile = true
+
+[tools]
+uv = "0.14"
+
+# Combined
+[tasks.check]
+description = "Lint, check formatting, and type check in every project (no writes)"
+depends = ["//...:check"]
+
+[tasks.fix]
+description = "Apply lint fixes, then format, in every project"
+depends = ["//...:fix"]
+
+# Linting
+[tasks.lint]
+description = "Lint every project"
+depends = ["//...:lint"]
+
+[tasks."lint:fix"]
+description = "Lint and apply safe fixes in every project"
+depends = ["//...:lint:fix"]
+
+# Formatting
+[tasks.format]
+description = "Format every project"
+depends = ["//...:format"]
+
+[tasks."format:check"]
+description = "Check formatting in every project (no writes)"
+depends = ["//...:format:check"]
+
+# Type checking
+[tasks.typecheck]
+description = "Type check every project"
+depends = ["//...:typecheck"]

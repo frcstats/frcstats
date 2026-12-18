@@ -1,0 +1,31 @@
+# Combined
+[tasks.check]
+description = "Lint, check formatting, and type check (no writes)"
+depends = [":lint", ":format:check", ":typecheck"]
+
+[tasks.fix]
+description = "Apply lint fixes, then format"
+run = [{ task = ":lint:fix" }, { task = ":format" }]
+
+# Linting
+[tasks.lint]
+description = "Lint"
+run = "uv run ruff check"
+
+[tasks."lint:fix"]
+description = "Lint and apply safe fixes"
+run = "uv run ruff check --fix"
+
+# Formatting
+[tasks.format]
+description = "Format files"
+run = "uv run ruff format"
+
+[tasks."format:check"]
+description = "Check formatting (no writes)"
+run = "uv run ruff format --check"
+
+# Type checking
+[tasks.typecheck]
+description = "Type check"
+run = "uv run ty check"
