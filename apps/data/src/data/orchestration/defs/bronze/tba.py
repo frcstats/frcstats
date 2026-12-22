@@ -106,27 +106,28 @@ tba_season = dg.define_asset_job(
 
 
 @dg.sensor(
+    job=tba_season,
     minimum_interval_seconds=60 * 60 * 24,
     default_status=dg.DefaultSensorStatus.RUNNING,
 )
 def tba_seasons(
     context: dg.SensorEvaluationContext, tba: TBAResource
 ) -> dg.SensorResult | dg.SkipReason:
-    """Add a `seasons` partition for each season through TBA's `/status` max_season."""
+    """Add a `seasons` partition through TBA's max_season, and run each season once."""
     with tba.client() as client:
         res = client.get(Endpoint.STATUS.path())
     if res.body is None:
         return dg.SkipReason(f"/status returned {res.status}")
+
     max_season = int(json.loads(res.body)["max_season"])
 
+    keys = [str(s) for s in range(bronze.FIRST_SEASON, max_season + 1)]
     existing = set(
         seasons.get_partition_keys(dynamic_partitions_store=context.instance)
     )
-    new = [
-        key
-        for key in map(str, range(bronze.FIRST_SEASON, max_season + 1))
-        if key not in existing
-    ]
-    if not new:
-        return dg.SkipReason(f"seasons through {max_season} already exist")
-    return dg.SensorResult(dynamic_partitions_requests=[seasons.build_add_request(new)])
+    new = [key for key in keys if key not in existing]
+
+    return dg.SensorResult(
+        dynamic_partitions_requests=[seasons.build_add_request(new)] if new else [],
+        run_requests=[dg.RunRequest(run_key=key, partition_key=key) for key in keys],
+    )
