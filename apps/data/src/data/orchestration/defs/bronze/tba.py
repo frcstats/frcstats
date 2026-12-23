@@ -94,8 +94,10 @@ tba_season = dg.define_asset_job(
     minimum_interval_seconds=60 * 60 * 24,
     default_status=dg.DefaultSensorStatus.RUNNING,
 )
-def tba_seasons() -> dg.SensorResult | dg.SkipReason:
-    """Add a `seasons` partition through TBA's max_season, and run each season once."""
+def tba_seasons(
+    context: dg.SensorEvaluationContext,
+) -> dg.SensorResult | dg.SkipReason:
+    """Add a `seasons` partition through TBA's max_season, and run each until it succeeds."""
     with TBAClient() as client:
         res = client.get(Endpoint.STATUS.path())
     if res.body is None:
@@ -105,7 +107,18 @@ def tba_seasons() -> dg.SensorResult | dg.SkipReason:
 
     keys = [str(s) for s in range(FIRST_SEASON, max_season + 1)]
 
+    run_requests = []
+    for key in keys:
+        latest = context.instance.get_runs(
+            dg.RunsFilter(job_name=tba_season.name, tags={"dagster/partition": key}),
+            limit=1,
+        )
+        # Dagster runs each run_key once, so a failed season needs a new one.
+        failed = latest and latest[0].status == dg.DagsterRunStatus.FAILURE
+        run_key = f"{key}-{latest[0].run_id}" if failed else key
+        run_requests.append(dg.RunRequest(run_key=run_key, partition_key=key))
+
     return dg.SensorResult(
         dynamic_partitions_requests=[seasons.build_add_request(keys)],
-        run_requests=[dg.RunRequest(run_key=key, partition_key=key) for key in keys],
+        run_requests=run_requests,
     )
