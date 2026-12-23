@@ -5,10 +5,9 @@ requires-python = ">=3.14"
 dependencies = [
     "dagster>=1.13.34",
     "dataframely>=3.1.4",
-    "duckdb>=2.0.1",
+    "deltalake>=1.7.0",
     "httpx>=0.29.0",
     "polars>=2.2.0",
-    "pyarrow>=26.0.1",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
 ]

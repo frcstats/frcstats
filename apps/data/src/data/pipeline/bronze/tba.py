@@ -1,8 +1,7 @@
 """Bronze for TBA: every response exactly as TBA sent it, append-only.
 
 `bronze.tba` gets a row each time a URL's response changes: a 200 with a new ETag,
-or a 404 where there was data. A 304 writes nothing. `bronze.tba_latest` is the
-newest row per URL.
+or a 404 where there was data. The newest row per URL is its current response.
 """
 
 import itertools
@@ -10,25 +9,15 @@ import json
 import logging
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass
 from typing import Any
 
 import dataframely as dy
 import polars as pl
 
-from data.lake import Lake, LakeTable
-from data.sources.tba import Endpoint, RawResponse, TBAClient
+from data import lake
+from data.sources.tba import Endpoint, TBAClient
 
 logger = logging.getLogger(__name__)
-
-FIRST_SEASON = 1992
-EVENT_ENDPOINTS = (
-    Endpoint.EVENT_TEAMS,
-    Endpoint.EVENT_MATCHES,
-    Endpoint.EVENT_RANKINGS,
-    Endpoint.EVENT_ALLIANCES,
-    Endpoint.EVENT_AWARDS,
-)
 
 
 class TBAResponses(dy.Schema):
@@ -41,110 +30,107 @@ class TBAResponses(dy.Schema):
     body = dy.String(nullable=True)
 
 
-TBA = LakeTable("bronze.tba", TBAResponses, partition_by="season")
-LATEST = "bronze.tba_latest"
+TBA = lake.Table("bronze.tba", TBAResponses, partition_by=TBAResponses.season.name)
 
 
-@dataclass(frozen=True)
-class Request:
-    endpoint: Endpoint
-    path: str
-    season: int | None
-
-
-def request(
-    endpoint: Endpoint, season: int | None = None, **params: str | int
-) -> Request:
-    return Request(endpoint, endpoint.path(**params), season)
-
-
-def season_requests(season: int) -> list[Request]:
-    return [
-        request(Endpoint.EVENTS, season, year=season),
-        request(Endpoint.DISTRICTS, season, year=season),
-    ]
-
-
-def event_requests(season: int, event_keys: Sequence[str]) -> list[Request]:
-    return [
-        request(endpoint, season, event_key=key)
-        for key in event_keys
-        for endpoint in EVENT_ENDPOINTS
-    ]
-
-
-def setup(lake: Lake) -> None:
-    """Create the bronze table and its latest view if they are missing."""
-    lake.create(TBA)
-    lake.execute(f"""
-        CREATE VIEW IF NOT EXISTS {LATEST} AS
-        SELECT * FROM {TBA.name}
-        QUALIFY row_number() OVER (PARTITION BY path ORDER BY fetched_at DESC) = 1
-    """)
-
-
-def _latest_versions(lake: Lake, paths: list[str]) -> dict[str, tuple[int, str | None]]:
-    """The latest status and ETag stored for each of `paths`."""
-    result = lake.query(
-        f"SELECT path, status, etag FROM {LATEST} WHERE list_contains(?, path)", [paths]
-    )
-    return {path: (status, etag) for path, status, etag in result.iter_rows()}
-
-
-def _row(req: Request, res: RawResponse) -> dict[str, Any]:
-    return {
-        "path": req.path,
-        "endpoint": req.endpoint.name,
-        "season": req.season,
-        "status": res.status,
-        "etag": res.etag,
-        "fetched_at": res.fetched_at,
-        "body": res.body.decode() if res.body is not None else None,
-    }
-
-
-def fetch(
-    client: TBAClient, lake: Lake, requests: Sequence[Request], *, batch_size: int = 100
+def _fetch(
+    client: TBAClient,
+    requests: Sequence[tuple[Endpoint, str]],
+    season: int | None = None,
 ) -> Counter[int]:
-    """Fetch each request with its latest ETag and append what changed. Counts by status."""
-    latest = _latest_versions(lake, [req.path for req in requests])
+    """Append the responses that changed, even if a request fails. Counts by status."""
+    stored = (
+        pl.scan_delta(lake.table(TBA))
+        .filter(pl.col("path").is_in([path for _, path in requests]))
+        .sort("fetched_at")
+        .unique("path", keep="last")
+        .select("path", "status", "etag")
+        .collect()
+    )
+    previous = {path: (status, etag) for path, status, etag in stored.iter_rows()}
     counts: Counter[int] = Counter()
     rows: list[dict[str, Any]] = []
 
-    for i, req in enumerate(requests, start=1):
-        prev_status, prev_etag = latest.get(req.path, (None, None))
-        res = client.get(req.path, etag=prev_etag)
-        counts[res.status] += 1
-        if res.status == 200 or (res.status == 404 and prev_status != 404):
-            rows.append(_row(req, res))
-        if len(rows) >= batch_size:
-            lake.append(TBA, pl.DataFrame(rows))
-            rows.clear()
-        if i % 100 == 0:
-            logger.info("fetched %d/%d (%s)", i, len(requests), dict(counts))
+    try:
+        for i, (endpoint, path) in enumerate(requests, start=1):
+            prev_status, prev_etag = previous.get(path, (None, None))
+            res = client.get(path, etag=prev_etag)
+            counts[res.status] += 1
+            if res.status == 200 or (res.status == 404 and prev_status != 404):
+                rows.append(
+                    {
+                        "path": path,
+                        "endpoint": endpoint.name,
+                        "season": season,
+                        "status": res.status,
+                        "etag": res.etag,
+                        "fetched_at": res.fetched_at,
+                        "body": res.body.decode() if res.body is not None else None,
+                    }
+                )
+            if i % 100 == 0:
+                logger.info("fetched %d/%d (%s)", i, len(requests), dict(counts))
+    finally:
+        if rows:
+            frame = pl.DataFrame(rows, infer_schema_length=None)
+            valid = TBA.schema.validate(frame, cast=True)
+            valid.write_delta(lake.table(TBA), mode="append")
 
-    lake.append(TBA, pl.DataFrame(rows))
     return counts
 
 
-def _latest_json(lake: Lake, path: str) -> Any:
-    """The latest body stored for `path`, parsed; None if never fetched or a 404."""
-    result = lake.query(f"SELECT body FROM {LATEST} WHERE path = ?", [path])
-    body = None if result.is_empty() else result.item()
-    return None if body is None else json.loads(body)
+def fetch_status(client: TBAClient) -> Counter[int]:
+    """Fetch `/status`."""
+    return _fetch(client, [(Endpoint.STATUS, Endpoint.STATUS.path())])
 
 
-def fetch_teams(client: TBAClient, lake: Lake) -> Counter[int]:
+def fetch_teams(client: TBAClient) -> Counter[int]:
     """Fetch `/teams/{page}` until TBA returns an empty page."""
     counts: Counter[int] = Counter()
     for page in itertools.count():
-        req = request(Endpoint.TEAMS, page=page)
-        counts += fetch(client, lake, [req])
-        if not _latest_json(lake, req.path):
+        path = Endpoint.TEAMS.path(page=page)
+        counts += _fetch(client, [(Endpoint.TEAMS, path)])
+        body = (
+            pl.scan_delta(lake.table(TBA))
+            .filter(pl.col("path") == path)
+            .select(pl.col("body").sort_by("fetched_at").last())
+            .collect()
+            .item()
+        )
+        if body is None or not json.loads(body):
             break
     return counts
 
 
-def event_keys(lake: Lake, season: int) -> list[str]:
-    events = _latest_json(lake, Endpoint.EVENTS.path(year=season)) or []
-    return sorted(event["key"] for event in events)
+def fetch_events(client: TBAClient, season: int) -> Counter[int]:
+    """Fetch `/events/{year}` and `/districts/{year}` for one season."""
+    requests = [
+        (endpoint, endpoint.path(year=season))
+        for endpoint in (Endpoint.EVENTS, Endpoint.DISTRICTS)
+    ]
+    return _fetch(client, requests, season)
+
+
+def fetch_event_details(client: TBAClient, season: int) -> tuple[Counter[int], int]:
+    """Fetch every endpoint for each stored event. Also returns the number of events."""
+    body = (
+        pl.scan_delta(lake.table(TBA))
+        .filter(pl.col("path") == Endpoint.EVENTS.path(year=season))
+        .select(pl.col("body").sort_by("fetched_at").last())
+        .collect()
+        .item()
+    )
+    keys = sorted(event["key"] for event in json.loads(body)) if body else []
+
+    requests = [
+        (endpoint, endpoint.path(event_key=key))
+        for key in keys
+        for endpoint in (
+            Endpoint.EVENT_TEAMS,
+            Endpoint.EVENT_MATCHES,
+            Endpoint.EVENT_RANKINGS,
+            Endpoint.EVENT_ALLIANCES,
+            Endpoint.EVENT_AWARDS,
+        )
+    ]
+    return _fetch(client, requests, season), len(keys)

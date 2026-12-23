@@ -1,107 +1,87 @@
 import json
+from collections import Counter
 
 import dagster as dg
 
 from data.pipeline.bronze import tba as bronze
 from data.sources.tba import Endpoint
 
-from ...partitions import seasons
-from ..resources import LakeResource, TBAResource
+from ...partitions import FIRST_SEASON, seasons
+from ..resources import TBAResource
+
+
+def _metadata(counts: Counter[int]) -> dict[str, int]:
+    return {
+        "requests": counts.total(),
+        "changed": counts[200],
+        "not_modified": counts[304],
+        "not_found": counts[404],
+    }
 
 
 @dg.asset(
     key=["bronze", "tba", "status"],
     group_name="bronze",
     pool="tba",
-    kinds={"ducklake"},
+    kinds={"deltalake"},
 )
-def tba_status(tba: TBAResource, lake: LakeResource) -> dg.MaterializeResult:
+def tba_status(tba: TBAResource) -> dg.MaterializeResult:
     """TBA `/status`."""
-    with tba.client() as client, lake.connect() as db:
-        counts = bronze.fetch(client, db, [bronze.request(Endpoint.STATUS)])
-    return dg.MaterializeResult(
-        metadata={
-            "requests": counts.total(),
-            "changed": counts[200],
-            "not_modified": counts[304],
-            "not_found": counts[404],
-        }
-    )
+    with tba.client() as client:
+        counts = bronze.fetch_status(client)
+    return dg.MaterializeResult(metadata=_metadata(counts))
 
 
 @dg.asset(
     key=["bronze", "tba", "teams"],
     group_name="bronze",
     pool="tba",
-    kinds={"ducklake"},
+    kinds={"deltalake"},
 )
-def tba_teams(tba: TBAResource, lake: LakeResource) -> dg.MaterializeResult:
+def tba_teams(tba: TBAResource) -> dg.MaterializeResult:
     """TBA `/teams/{page}`, every page."""
-    with tba.client() as client, lake.connect() as db:
-        counts = bronze.fetch_teams(client, db)
-    return dg.MaterializeResult(
-        metadata={
-            "requests": counts.total(),
-            "changed": counts[200],
-            "not_modified": counts[304],
-            "not_found": counts[404],
-        }
-    )
+    with tba.client() as client:
+        counts = bronze.fetch_teams(client)
+    return dg.MaterializeResult(metadata=_metadata(counts))
 
 
 @dg.asset(
     key=["bronze", "tba", "events"],
     group_name="bronze",
     pool="tba",
-    kinds={"ducklake"},
+    kinds={"deltalake"},
     partitions_def=seasons,
 )
 def tba_events(
-    context: dg.AssetExecutionContext, tba: TBAResource, lake: LakeResource
+    context: dg.AssetExecutionContext, tba: TBAResource
 ) -> dg.MaterializeResult:
     """TBA `/events/{year}` and `/districts/{year}` for one season."""
     season = int(context.partition_key)
-    with tba.client() as client, lake.connect() as db:
-        counts = bronze.fetch(client, db, bronze.season_requests(season))
-    return dg.MaterializeResult(
-        metadata={
-            "requests": counts.total(),
-            "changed": counts[200],
-            "not_modified": counts[304],
-            "not_found": counts[404],
-        }
-    )
+    with tba.client() as client:
+        counts = bronze.fetch_events(client, season)
+    return dg.MaterializeResult(metadata=_metadata(counts))
 
 
 @dg.asset(
-    key=["bronze", "tba", "event"],
+    key=["bronze", "tba", "event_details"],
     group_name="bronze",
     pool="tba",
-    kinds={"ducklake"},
+    kinds={"deltalake"},
     partitions_def=seasons,
     deps=[tba_events],
 )
-def tba_event(
-    context: dg.AssetExecutionContext, tba: TBAResource, lake: LakeResource
+def tba_event_details(
+    context: dg.AssetExecutionContext, tba: TBAResource
 ) -> dg.MaterializeResult:
     """Each event's teams, matches, rankings, alliances and awards for one season."""
     season = int(context.partition_key)
-    with tba.client() as client, lake.connect() as db:
-        keys = bronze.event_keys(db, season)
-        counts = bronze.fetch(client, db, bronze.event_requests(season, keys))
-    return dg.MaterializeResult(
-        metadata={
-            "requests": counts.total(),
-            "changed": counts[200],
-            "not_modified": counts[304],
-            "not_found": counts[404],
-            "events": len(keys),
-        }
-    )
+    with tba.client() as client:
+        counts, events = bronze.fetch_event_details(client, season)
+    return dg.MaterializeResult(metadata=_metadata(counts) | {"events": events})
 
 
 tba_season = dg.define_asset_job(
-    "tba_season", selection=[tba_events, tba_event], partitions_def=seasons
+    "tba_season", selection=[tba_events, tba_event_details], partitions_def=seasons
 )
 
 
@@ -121,7 +101,7 @@ def tba_seasons(
 
     max_season = int(json.loads(res.body)["max_season"])
 
-    keys = [str(s) for s in range(bronze.FIRST_SEASON, max_season + 1)]
+    keys = [str(s) for s in range(FIRST_SEASON, max_season + 1)]
     existing = set(
         seasons.get_partition_keys(dynamic_partitions_store=context.instance)
     )

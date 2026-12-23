@@ -1,18 +1,16 @@
-"""Create the lake tables and views the pipeline writes, if missing.
+"""Create missing lake tables. Run before Dagster starts: `python -m data.pipeline.setup`."""
 
-Runs before Dagster starts (`mise run dev`, and on deploy), so assets can assume they exist:
-`uv run python -m data.pipeline.setup`.
-"""
-
-from data.lake import Lake
+from data import lake
 
 from .bronze import tba
 
+TABLES = [tba.TBA]
 
-def setup(lake: Lake) -> None:
-    tba.setup(lake)
+
+def setup() -> None:
+    for table in TABLES:
+        lake.create(table)
 
 
 if __name__ == "__main__":
-    with Lake() as lake:
-        setup(lake)
+    setup()
