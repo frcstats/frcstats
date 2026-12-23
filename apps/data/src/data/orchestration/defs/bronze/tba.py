@@ -4,7 +4,7 @@ from collections import Counter
 import dagster as dg
 
 from data.pipeline.bronze import tba as bronze
-from data.sources.tba import Endpoint, TBAClient
+from data.sources.tba import Endpoint, TBAClient, TBASettings
 
 from ...partitions import FIRST_SEASON, seasons
 from ..resources import TBA_RETRY_POLICY, TBAResource
@@ -91,14 +91,14 @@ tba_season = dg.define_asset_job(
 
 @dg.sensor(
     job=tba_season,
-    minimum_interval_seconds=60 * 60 * 24,
+    minimum_interval_seconds=60 * 60 * 2,
     default_status=dg.DefaultSensorStatus.RUNNING,
 )
 def tba_seasons(
     context: dg.SensorEvaluationContext,
 ) -> dg.SensorResult | dg.SkipReason:
     """Add a `seasons` partition through TBA's max_season, and run each until it succeeds."""
-    with TBAClient() as client:
+    with TBAClient(TBASettings(timeout_s=10, max_retries=0)) as client:
         res = client.get(Endpoint.STATUS.path())
     if res.body is None:
         return dg.SkipReason(f"/status returned {res.status}")
@@ -113,7 +113,7 @@ def tba_seasons(
             dg.RunsFilter(job_name=tba_season.name, tags={"dagster/partition": key}),
             limit=1,
         )
-        # Dagster runs each run_key once, so a failed season needs a new one.
+
         failed = latest and latest[0].status == dg.DagsterRunStatus.FAILURE
         run_key = f"{key}-{latest[0].run_id}" if failed else key
         run_requests.append(dg.RunRequest(run_key=run_key, partition_key=key))
