@@ -16,7 +16,13 @@ import dataframely as dy
 import polars as pl
 
 from data import lake
-from data.sources.tba import Endpoint, TBAClient
+from data.sources.tba import (
+    Endpoint,
+    TBAAuthError,
+    TBAClient,
+    TBAError,
+    TBATransientError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -59,8 +65,12 @@ def _fetch(
     client: TBAClient,
     requests: Sequence[tuple[Endpoint, str]],
     season: int | None = None,
-) -> Counter[int]:
-    """Append the responses that changed, even if a request fails. Counts by status."""
+) -> tuple[Counter[int], list[TBAError]]:
+    """Append the responses that changed. Returns counts by status, and the failures.
+
+    A failed request does not stop the rest, unless they would fail too: the key is
+    rejected, TBA asks to wait, or over 5 in a row fail (one event has 5 endpoints).
+    """
     stored = (
         _stored(season)
         .filter(pl.col("path").is_in([path for _, path in requests]))
@@ -71,12 +81,26 @@ def _fetch(
     )
     previous = {path: (status, etag) for path, status, etag in stored.iter_rows()}
     counts: Counter[int] = Counter()
+    errors: list[TBAError] = []
+    failed_in_a_row = 0
     rows: list[dict[str, Any]] = []
 
     try:
         for i, (endpoint, path) in enumerate(requests, start=1):
             prev_status, prev_etag = previous.get(path, (None, None))
-            res = client.get(path, etag=prev_etag)
+            try:
+                res = client.get(path, etag=prev_etag)
+            except TBAError as exc:
+                logger.warning("skipped: %s", exc)
+                errors.append(exc)
+                failed_in_a_row += 1
+                told_to_wait = isinstance(exc, TBATransientError) and (
+                    exc.status == 429 or exc.retry_after
+                )
+                if isinstance(exc, TBAAuthError) or told_to_wait or failed_in_a_row > 5:
+                    raise
+                continue
+            failed_in_a_row = 0
             counts[res.status] += 1
             if res.status == 200 or (res.status == 404 and prev_status != 404):
                 rows.append(
@@ -98,7 +122,15 @@ def _fetch(
             valid = TBA.schema.validate(frame, cast=True)
             valid.write_delta(lake.table(TBA), mode="append")
 
-    return counts
+    return counts, errors
+
+
+def _raise_failed(errors: list[TBAError]) -> None:
+    """Raise one error for all of them: a transient one if any, as it can be retried."""
+    if errors:
+        error = next((e for e in errors if isinstance(e, TBATransientError)), errors[0])
+        error.add_note(f"{len(errors)} failed: {', '.join(e.path for e in errors)}")
+        raise error
 
 
 def fetch_teams(client: TBAClient) -> Counter[int]:
@@ -106,7 +138,9 @@ def fetch_teams(client: TBAClient) -> Counter[int]:
     counts: Counter[int] = Counter()
     for page in itertools.count():
         path = Endpoint.TEAMS.path(page=page)
-        counts += _fetch(client, [(Endpoint.TEAMS, path)])
+        page_counts, errors = _fetch(client, [(Endpoint.TEAMS, path)])
+        _raise_failed(errors)
+        counts += page_counts
         if not _latest_json(path):
             break
     return counts
@@ -136,9 +170,9 @@ def fetch_season(
     """Fetch a season's events and districts, then every endpoint for each event.
 
     `ongoing_on` limits the second step to events ongoing on that date. Also returns
-    the number of events.
+    the number of events. Raises for failed requests only after trying them all.
     """
-    counts = _fetch(
+    counts, errors = _fetch(
         client,
         [
             (endpoint, endpoint.path(year=season))
@@ -147,7 +181,7 @@ def fetch_season(
         season,
     )
     keys = event_keys(season, ongoing_on)
-    counts += _fetch(
+    event_counts, event_errors = _fetch(
         client,
         [
             (endpoint, endpoint.path(event_key=key))
@@ -162,4 +196,5 @@ def fetch_season(
         ],
         season,
     )
-    return counts, len(keys)
+    _raise_failed(errors + event_errors)
+    return counts + event_counts, len(keys)
