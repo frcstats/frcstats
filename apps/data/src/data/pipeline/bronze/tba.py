@@ -33,6 +33,27 @@ class TBAResponses(dy.Schema):
 TBA = lake.Table("bronze.tba", TBAResponses, partition_by=TBAResponses.season.name)
 
 
+def _stored(season: int | None) -> pl.LazyFrame:
+    """Rows for one season, or those without one. Reads only that partition."""
+    column = pl.col("season")
+    return pl.scan_delta(lake.table(TBA)).filter(
+        column.is_null() if season is None else column == season
+    )
+
+
+def _latest_json(path: str, season: int | None = None) -> Any:
+    """The current body stored for `path`; None if it is missing or a 404."""
+    rows = (
+        _stored(season)
+        .filter(pl.col("path") == path)
+        .sort("fetched_at")
+        .select("body")
+        .collect()
+    )
+    body = rows["body"].last() if rows.height else None
+    return json.loads(body) if isinstance(body, str) else None
+
+
 def _fetch(
     client: TBAClient,
     requests: Sequence[tuple[Endpoint, str]],
@@ -40,7 +61,7 @@ def _fetch(
 ) -> Counter[int]:
     """Append the responses that changed, even if a request fails. Counts by status."""
     stored = (
-        pl.scan_delta(lake.table(TBA))
+        _stored(season)
         .filter(pl.col("path").is_in([path for _, path in requests]))
         .sort("fetched_at")
         .unique("path", keep="last")
@@ -90,14 +111,7 @@ def fetch_teams(client: TBAClient) -> Counter[int]:
     for page in itertools.count():
         path = Endpoint.TEAMS.path(page=page)
         counts += _fetch(client, [(Endpoint.TEAMS, path)])
-        body = (
-            pl.scan_delta(lake.table(TBA))
-            .filter(pl.col("path") == path)
-            .select(pl.col("body").sort_by("fetched_at").last())
-            .collect()
-            .item()
-        )
-        if body is None or not json.loads(body):
+        if not _latest_json(path):
             break
     return counts
 
@@ -114,18 +128,10 @@ def fetch_events(client: TBAClient, season: int) -> Counter[int]:
 def fetch_event_details(client: TBAClient, season: int) -> tuple[Counter[int], int]:
     """Fetch every endpoint for each stored event. Also returns the number of events."""
     path = Endpoint.EVENTS.path(year=season)
-    latest = (
-        pl.scan_delta(lake.table(TBA))
-        .filter(pl.col("path") == path)
-        .sort("fetched_at")
-        .select("body")
-        .last()
-        .collect()
-    )
-    if latest.is_empty():
+    events = _latest_json(path, season)
+    if events is None:
         raise LookupError(f"{path} is not stored yet; fetch the season's events first")
-    body = latest.item()
-    keys = sorted(event["key"] for event in json.loads(body)) if body else []
+    keys = sorted(event["key"] for event in events)
 
     requests = [
         (endpoint, endpoint.path(event_key=key))
