@@ -1,13 +1,27 @@
 import json
 from collections import Counter
+from collections.abc import Generator
+from contextlib import contextmanager
 
 import dagster as dg
 
 from data.pipeline.bronze import tba as bronze
-from data.sources.tba import Endpoint, TBAClient, TBASettings
+from data.sources.tba import Endpoint, TBAClient, TBASettings, TBATransientError
 
 from ...partitions import FIRST_SEASON, seasons
-from ..resources import TBA_RETRY_POLICY, TBAResource
+
+
+@contextmanager
+def _tba_client(context: dg.AssetExecutionContext) -> Generator[TBAClient]:
+    """Retries the asset on transient errors only, waiting as long as TBA asks."""
+    try:
+        with TBAClient() as client:
+            yield client
+    except TBATransientError as exc:
+        raise dg.RetryRequested(
+            max_retries=3,
+            seconds_to_wait=max(300 * 2**context.retry_number, exc.retry_after or 0),
+        ) from exc
 
 
 def _metadata(counts: Counter[int]) -> dict[str, int]:
@@ -20,77 +34,38 @@ def _metadata(counts: Counter[int]) -> dict[str, int]:
 
 
 @dg.asset(
-    key=["bronze", "tba", "status"],
-    group_name="bronze",
-    pool="tba",
-    retry_policy=TBA_RETRY_POLICY,
-    kinds={"deltalake"},
-)
-def tba_status(tba: TBAResource) -> dg.MaterializeResult:
-    """TBA `/status`."""
-    with tba.client() as client:
-        counts = bronze.fetch_status(client)
-    return dg.MaterializeResult(metadata=_metadata(counts))
-
-
-@dg.asset(
     key=["bronze", "tba", "teams"],
     group_name="bronze",
     pool="tba",
-    retry_policy=TBA_RETRY_POLICY,
     kinds={"deltalake"},
 )
-def tba_teams(tba: TBAResource) -> dg.MaterializeResult:
+def tba_teams(context: dg.AssetExecutionContext) -> dg.MaterializeResult:
     """TBA `/teams/{page}`, every page."""
-    with tba.client() as client:
+    with _tba_client(context) as client:
         counts = bronze.fetch_teams(client)
     return dg.MaterializeResult(metadata=_metadata(counts))
 
 
 @dg.asset(
-    key=["bronze", "tba", "events"],
+    key=["bronze", "tba", "season"],
     group_name="bronze",
     pool="tba",
-    retry_policy=TBA_RETRY_POLICY,
     kinds={"deltalake"},
     partitions_def=seasons,
 )
-def tba_events(
-    context: dg.AssetExecutionContext, tba: TBAResource
-) -> dg.MaterializeResult:
-    """TBA `/events/{year}` and `/districts/{year}` for one season."""
+def tba_season(context: dg.AssetExecutionContext) -> dg.MaterializeResult:
+    """A season's events and districts, and each event's teams, matches and results."""
     season = int(context.partition_key)
-    with tba.client() as client:
-        counts = bronze.fetch_events(client, season)
-    return dg.MaterializeResult(metadata=_metadata(counts))
-
-
-@dg.asset(
-    key=["bronze", "tba", "event_details"],
-    group_name="bronze",
-    pool="tba",
-    retry_policy=TBA_RETRY_POLICY,
-    kinds={"deltalake"},
-    partitions_def=seasons,
-    deps=[tba_events],
-)
-def tba_event_details(
-    context: dg.AssetExecutionContext, tba: TBAResource
-) -> dg.MaterializeResult:
-    """Each event's teams, matches, rankings, alliances and awards for one season."""
-    season = int(context.partition_key)
-    with tba.client() as client:
-        counts, events = bronze.fetch_event_details(client, season)
+    with _tba_client(context) as client:
+        counts, events = bronze.fetch_season(client, season)
     return dg.MaterializeResult(metadata=_metadata(counts) | {"events": events})
 
 
-tba_season = dg.define_asset_job(
-    "tba_season", selection=[tba_events, tba_event_details], partitions_def=seasons
-)
+season_sync = dg.define_asset_job("season_sync", selection=[tba_season])
 
 
 @dg.sensor(
-    job=tba_season,
+    job=season_sync,
     minimum_interval_seconds=60 * 60 * 2,
     default_status=dg.DefaultSensorStatus.RUNNING,
 )
@@ -110,7 +85,7 @@ def tba_seasons(
     run_requests = []
     for key in keys:
         latest = context.instance.get_runs(
-            dg.RunsFilter(job_name=tba_season.name, tags={"dagster/partition": key}),
+            dg.RunsFilter(job_name=season_sync.name, tags={"dagster/partition": key}),
             limit=1,
         )
 

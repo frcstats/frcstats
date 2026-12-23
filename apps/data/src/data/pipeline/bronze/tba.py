@@ -100,11 +100,6 @@ def _fetch(
     return counts
 
 
-def fetch_status(client: TBAClient) -> Counter[int]:
-    """Fetch `/status`."""
-    return _fetch(client, [(Endpoint.STATUS, Endpoint.STATUS.path())])
-
-
 def fetch_teams(client: TBAClient) -> Counter[int]:
     """Fetch `/teams/{page}` until TBA returns an empty page."""
     counts: Counter[int] = Counter()
@@ -116,32 +111,34 @@ def fetch_teams(client: TBAClient) -> Counter[int]:
     return counts
 
 
-def fetch_events(client: TBAClient, season: int) -> Counter[int]:
-    """Fetch `/events/{year}` and `/districts/{year}` for one season."""
-    requests = [
-        (endpoint, endpoint.path(year=season))
-        for endpoint in (Endpoint.EVENTS, Endpoint.DISTRICTS)
-    ]
-    return _fetch(client, requests, season)
+def fetch_season(client: TBAClient, season: int) -> tuple[Counter[int], int]:
+    """Fetch a season's events and districts, then every endpoint for each event.
 
-
-def fetch_event_details(client: TBAClient, season: int) -> tuple[Counter[int], int]:
-    """Fetch every endpoint for each stored event. Also returns the number of events."""
-    path = Endpoint.EVENTS.path(year=season)
-    events = _latest_json(path, season)
-    if events is None:
-        raise LookupError(f"{path} is not stored yet; fetch the season's events first")
+    Also returns the number of events.
+    """
+    counts = _fetch(
+        client,
+        [
+            (endpoint, endpoint.path(year=season))
+            for endpoint in (Endpoint.EVENTS, Endpoint.DISTRICTS)
+        ],
+        season,
+    )
+    events = _latest_json(Endpoint.EVENTS.path(year=season), season) or []
     keys = sorted(event["key"] for event in events)
-
-    requests = [
-        (endpoint, endpoint.path(event_key=key))
-        for key in keys
-        for endpoint in (
-            Endpoint.EVENT_TEAMS,
-            Endpoint.EVENT_MATCHES,
-            Endpoint.EVENT_RANKINGS,
-            Endpoint.EVENT_ALLIANCES,
-            Endpoint.EVENT_AWARDS,
-        )
-    ]
-    return _fetch(client, requests, season), len(keys)
+    counts += _fetch(
+        client,
+        [
+            (endpoint, endpoint.path(event_key=key))
+            for key in keys
+            for endpoint in (
+                Endpoint.EVENT_TEAMS,
+                Endpoint.EVENT_MATCHES,
+                Endpoint.EVENT_RANKINGS,
+                Endpoint.EVENT_ALLIANCES,
+                Endpoint.EVENT_AWARDS,
+            )
+        ],
+        season,
+    )
+    return counts, len(keys)
