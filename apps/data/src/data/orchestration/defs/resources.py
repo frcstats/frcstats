@@ -3,7 +3,7 @@ from contextlib import contextmanager
 
 import dagster as dg
 
-from data.sources.tba import TBAClient
+from data.sources.tba import TBAClient, TBAError, TBATransientError
 
 
 class TBAResource(dg.ConfigurableResource):
@@ -11,8 +11,13 @@ class TBAResource(dg.ConfigurableResource):
 
     @contextmanager
     def client(self) -> Generator[TBAClient]:
-        with TBAClient() as client:
-            yield client
+        try:
+            with TBAClient() as client:
+                yield client
+        except TBATransientError:
+            raise
+        except TBAError as exc:
+            raise dg.Failure(str(exc), allow_retries=False) from exc
 
 
 @dg.definitions

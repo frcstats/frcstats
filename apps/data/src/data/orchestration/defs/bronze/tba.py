@@ -23,6 +23,9 @@ def _metadata(counts: Counter[int]) -> dict[str, int]:
     key=["bronze", "tba", "status"],
     group_name="bronze",
     pool="tba",
+    retry_policy=dg.RetryPolicy(
+        max_retries=3, delay=300, backoff=dg.Backoff.EXPONENTIAL
+    ),
     kinds={"deltalake"},
 )
 def tba_status(tba: TBAResource) -> dg.MaterializeResult:
@@ -36,6 +39,9 @@ def tba_status(tba: TBAResource) -> dg.MaterializeResult:
     key=["bronze", "tba", "teams"],
     group_name="bronze",
     pool="tba",
+    retry_policy=dg.RetryPolicy(
+        max_retries=3, delay=300, backoff=dg.Backoff.EXPONENTIAL
+    ),
     kinds={"deltalake"},
 )
 def tba_teams(tba: TBAResource) -> dg.MaterializeResult:
@@ -49,6 +55,9 @@ def tba_teams(tba: TBAResource) -> dg.MaterializeResult:
     key=["bronze", "tba", "events"],
     group_name="bronze",
     pool="tba",
+    retry_policy=dg.RetryPolicy(
+        max_retries=3, delay=300, backoff=dg.Backoff.EXPONENTIAL
+    ),
     kinds={"deltalake"},
     partitions_def=seasons,
 )
@@ -66,6 +75,9 @@ def tba_events(
     key=["bronze", "tba", "event_details"],
     group_name="bronze",
     pool="tba",
+    retry_policy=dg.RetryPolicy(
+        max_retries=3, delay=300, backoff=dg.Backoff.EXPONENTIAL
+    ),
     kinds={"deltalake"},
     partitions_def=seasons,
     deps=[tba_events],

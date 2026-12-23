@@ -6,3 +6,8 @@ concurrency:
   pools:
     granularity: op
     default_limit: 2
+
+run_retries:
+  enabled: true
+  max_retries: 2
+  retry_on_asset_or_op_failure: false
