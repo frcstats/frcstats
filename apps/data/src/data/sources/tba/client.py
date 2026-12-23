@@ -3,6 +3,7 @@ import random
 import re
 import time
 from datetime import UTC, datetime
+from email.utils import mktime_tz, parsedate_tz
 from typing import Literal, Self
 
 import httpx
@@ -121,7 +122,10 @@ class TBAClient:
                         raise TBAAuthError("API key rejected", path=path, status=status)
                     case status if status in (408, 429) or status >= 500:
                         header = response.headers.get("Retry-After", "")
-                        retry_after = float(header) if header.isdigit() else None
+                        if header.isdigit():
+                            retry_after = float(header)
+                        elif date := parsedate_tz(header):
+                            retry_after = max(mktime_tz(date) - time.time(), 0) or None
                     case status:
                         raise TBAError(
                             f"unexpected status {status}", path=path, status=status
