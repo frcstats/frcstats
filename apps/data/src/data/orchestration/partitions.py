@@ -1,5 +1,5 @@
 import dagster as dg
 
-FIRST_SEASON = 1992
-
-seasons = dg.DynamicPartitionsDefinition(name="seasons")
+seasons = dg.TimeWindowPartitionsDefinition(
+    start="1992", fmt="%Y", cron_schedule="0 0 1 1 *", end_offset=2
+)
