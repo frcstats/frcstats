@@ -1,6 +1,7 @@
 from collections import Counter
 from collections.abc import Generator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 
 import dagster as dg
 
@@ -10,13 +11,21 @@ from data.sources.tba import TBAClient, TBATransientError
 from ...partitions import seasons
 
 
+class SeasonConfig(dg.Config):
+    ongoing_only: bool = False
+
+
 @contextmanager
-def _tba_client(context: dg.AssetExecutionContext) -> Generator[TBAClient]:
+def _tba_client(
+    context: dg.AssetExecutionContext, retry: bool = True
+) -> Generator[TBAClient]:
     """Retries the asset on transient errors only, waiting as long as TBA asks."""
     try:
         with TBAClient() as client:
             yield client
     except TBATransientError as exc:
+        if not retry:
+            raise
         raise dg.RetryRequested(
             max_retries=3,
             seconds_to_wait=max(300 * 2**context.retry_number, exc.retry_after or 0),
@@ -52,9 +61,13 @@ def tba_teams(context: dg.AssetExecutionContext) -> dg.MaterializeResult:
     kinds={"deltalake"},
     partitions_def=seasons,
 )
-def tba_season(context: dg.AssetExecutionContext) -> dg.MaterializeResult:
+def tba_season(
+    context: dg.AssetExecutionContext, config: SeasonConfig
+) -> dg.MaterializeResult:
     """A season's events and districts, and each event's teams, matches and results."""
     season = int(context.partition_key)
-    with _tba_client(context) as client:
-        counts, events = bronze.fetch_season(client, season)
+    ongoing_on = datetime.now(UTC).date() if config.ongoing_only else None
+    # A live sync runs again within a minute, so it does not need to retry.
+    with _tba_client(context, retry=not config.ongoing_only) as client:
+        counts, events = bronze.fetch_season(client, season, ongoing_on)
     return dg.MaterializeResult(metadata=_metadata(counts) | {"events": events})

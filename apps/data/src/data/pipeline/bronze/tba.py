@@ -9,6 +9,7 @@ import json
 import logging
 from collections import Counter
 from collections.abc import Sequence
+from datetime import date, timedelta
 from typing import Any
 
 import dataframely as dy
@@ -111,10 +112,31 @@ def fetch_teams(client: TBAClient) -> Counter[int]:
     return counts
 
 
-def fetch_season(client: TBAClient, season: int) -> tuple[Counter[int], int]:
+def event_keys(season: int, ongoing_on: date | None = None) -> list[str]:
+    """Stored events of a season, or only those ongoing on a date.
+
+    Event dates are local to the event, so "ongoing" allows a day either side.
+    """
+    events = _latest_json(Endpoint.EVENTS.path(year=season), season) or []
+    if ongoing_on is not None:
+        day = timedelta(days=1)
+        events = [
+            event
+            for event in events
+            if date.fromisoformat(event["start_date"]) - day
+            <= ongoing_on
+            <= date.fromisoformat(event["end_date"]) + day
+        ]
+    return sorted(event["key"] for event in events)
+
+
+def fetch_season(
+    client: TBAClient, season: int, ongoing_on: date | None = None
+) -> tuple[Counter[int], int]:
     """Fetch a season's events and districts, then every endpoint for each event.
 
-    Also returns the number of events.
+    `ongoing_on` limits the second step to events ongoing on that date. Also returns
+    the number of events.
     """
     counts = _fetch(
         client,
@@ -124,8 +146,7 @@ def fetch_season(client: TBAClient, season: int) -> tuple[Counter[int], int]:
         ],
         season,
     )
-    events = _latest_json(Endpoint.EVENTS.path(year=season), season) or []
-    keys = sorted(event["key"] for event in events)
+    keys = event_keys(season, ongoing_on)
     counts += _fetch(
         client,
         [
