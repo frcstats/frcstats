@@ -113,13 +113,18 @@ def fetch_events(client: TBAClient, season: int) -> Counter[int]:
 
 def fetch_event_details(client: TBAClient, season: int) -> tuple[Counter[int], int]:
     """Fetch every endpoint for each stored event. Also returns the number of events."""
-    body = (
+    path = Endpoint.EVENTS.path(year=season)
+    latest = (
         pl.scan_delta(lake.table(TBA))
-        .filter(pl.col("path") == Endpoint.EVENTS.path(year=season))
-        .select(pl.col("body").sort_by("fetched_at").last())
+        .filter(pl.col("path") == path)
+        .sort("fetched_at")
+        .select("body")
+        .last()
         .collect()
-        .item()
     )
+    if latest.is_empty():
+        raise LookupError(f"{path} is not stored yet; fetch the season's events first")
+    body = latest.item()
     keys = sorted(event["key"] for event in json.loads(body)) if body else []
 
     requests = [
