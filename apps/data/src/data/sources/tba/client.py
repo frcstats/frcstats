@@ -65,11 +65,9 @@ class TBATransientError(TBAError):
 
 
 class TBAClient:
-    """Synchronous TBA API v3 client with ETags and retries. Thread-safe.
+    """Synchronous, thread-safe TBA API v3 client.
 
-    200, 304 and 404 return a `RawResponse`. 429, 5xx and network errors are retried
-    with backoff (or `Retry-After`), then raise `TBATransientError`; 401/403 raise
-    `TBAAuthError`; any other status raises `TBAError`.
+    Retries 408, 429, 5xx and network errors before raising `TBATransientError`.
     """
 
     def __init__(self, settings: TBASettings | None = None) -> None:
@@ -121,7 +119,7 @@ class TBAClient:
                         )
                     case 401 | 403 as status:
                         raise TBAAuthError("API key rejected", path=path, status=status)
-                    case 429 | 500 | 502 | 503 | 504 as status:
+                    case status if status in (408, 429) or status >= 500:
                         header = response.headers.get("Retry-After", "")
                         retry_after = float(header) if header.isdigit() else None
                     case status:
