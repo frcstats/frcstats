@@ -2,9 +2,7 @@
 
 from data import lake
 
-from .bronze import tba
-
-TABLES = [tba.TBA]
+from .tables import TABLES
 
 
 def setup() -> None:

@@ -3,7 +3,7 @@
 import dagster as dg
 
 from data import lake
-from data.pipeline.setup import TABLES
+from data.pipeline.tables import TABLES
 
 
 def _maintain_op(table: lake.Table) -> dg.OpDefinition:
