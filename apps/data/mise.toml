@@ -5,6 +5,9 @@ DAGSTER_DISABLE_TELEMETRY = "1"
 
 LAKE_ROOT = { default = "{{config_root}}/.data/" }
 
+[tools]
+duckdb = "2.0"
+
 # Dagster
 [tasks.dev]
 description = "Run Dagster locally (UI at http://localhost:3000)"
@@ -15,6 +18,18 @@ run = "uv run --group dev dg dev"
 [tasks."lake:setup"]
 description = "Create missing lake tables"
 run = "uv run python -m data.pipeline.setup"
+
+[tasks."lake:query"]
+description = "Query the lake with SQL: a prompt, or one query with `-c '...'`"
+depends = [":lake:setup"]
+raw = true
+run = 'duckdb -cmd "$(uv run python -m data.pipeline.views)"'
+
+[tasks."lake:ui"]
+description = "Browse and query the lake in DuckDB's UI (http://localhost:4213)"
+depends = [":lake:setup"]
+raw = true
+run = 'duckdb -cmd "$(uv run python -m data.pipeline.views)" -ui'
 
 # Combined
 [tasks.check]

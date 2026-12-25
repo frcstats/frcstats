@@ -22,16 +22,16 @@ class Table[S: dy.Schema]:
     partition_by: str | None = None
 
 
-def _uri(name: str) -> str:
+def uri(table: Table) -> str:
     """`bronze.tba` is stored at `{root}/bronze/tba`."""
-    schema, table = name.split(".")
-    return f"{LakeSettings().root.rstrip('/')}/{schema}/{table}"
+    schema, name = table.name.split(".")
+    return f"{LakeSettings().root.rstrip('/')}/{schema}/{name}"
 
 
 def create(table: Table) -> None:
     """Create if missing. Only call from setup: parallel creates conflict."""
     DeltaTable.create(
-        _uri(table.name),
+        uri(table),
         schema=table.schema.create_empty().schema,
         partition_by=table.partition_by,
         mode="ignore",
@@ -40,4 +40,4 @@ def create(table: Table) -> None:
 
 def table(table: Table) -> DeltaTable:
     """A snapshot of an existing table, to read or write with Polars."""
-    return DeltaTable(_uri(table.name))
+    return DeltaTable(uri(table))
